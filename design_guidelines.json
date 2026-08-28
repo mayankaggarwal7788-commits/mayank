@@ -1,0 +1,45 @@
+{
+  "app_name": "FarmDirect (SIH 26033)",
+  "tagline": "From Farm to Family — Fair Prices, Better Lives",
+  "archetype": "ORGANIC & EARTHY (Trust, Growth, Calm)",
+  "typography": {
+    "heading_font": "Playfair Display, serif",
+    "body_font": "Plus Jakarta Sans, sans-serif",
+    "mono_font": "JetBrains Mono, monospace"
+  },
+  "colors": {
+    "primary": "#2D6A4F",
+    "primary_dark": "#1B4332",
+    "accent": "#D4A373",
+    "background": "#F9F8F6",
+    "card_bg": "#FFFFFF",
+    "text_main": "#1F2937",
+    "text_muted": "#6B7280",
+    "border": "#E5E7EB",
+    "success": "#52B788",
+    "warning": "#E9C46A"
+  },
+  "image_urls": {
+    "hero_produce": "https://images.unsplash.com/photo-1597362925123-77861d3fbac7?crop=entropy&cs=srgb&fm=jpg&q=85",
+    "farmer_harvest": "https://images.unsplash.com/photo-1530507629858-e4977d30e9e0?crop=entropy&cs=srgb&fm=jpg&q=85",
+    "fresh_basket": "https://images.unsplash.com/photo-1624668430039-0175a0fbf006?crop=entropy&cs=srgb&fm=jpg&q=85",
+    "vegetable_variety": "https://images.unsplash.com/photo-1566385101042-1a0aa0c1268c?crop=entropy&cs=srgb&fm=jpg&q=85"
+  },
+  "key_features": [
+    "One-click Demo Access (Consumer, Farmer, Admin)",
+    "Excel as source of truth with Mandi / MSP comparison",
+    "Farmer phone privacy & direct connection",
+    "Price transparency score & benefit estimator",
+    "Simulated UPI/Card/COD checkout with test labels",
+    "Real-time order tracking & supply chain visualizer",
+    "Farmer listing & AI price suggestion",
+    "Market intelligence & social impact dashboard"
+  ],
+  "universal_guidelines": [
+    "Use generous spacing (p-8, p-12)",
+    "No universal transitions (transition-colors, transition-transform only)",
+    "Add data-testid to all interactive elements",
+    "Never use complete transparent backgrounds on floating headers without heavy blur",
+    "Use Sonner for toast notifications"
+  ]
+}
