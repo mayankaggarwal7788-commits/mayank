@@ -1,0 +1,49 @@
+{
+  "summary": "Tested the newly added real email/password JWT auth (backend + frontend) plus regression of demo shortcuts and marketplace/cart/checkout. Backend: 24/24 pytest cases pass (login for all 3 seeded roles, case-insensitive email, wrong password 401 with exact detail, unknown email 401, invalid email 422, /auth/me with/without/garbage token, logout 200 {ok:true} and 401 without token, register consumer+farmer with persistence verified via /auth/me and re-login, duplicate 409, short password 422, role=admin 422, missing name 422, email lowercase normalization, bcrypt $2b$ hash format in DB, unique index on users.email). Frontend: /login renders all expected data-testids; fill-demo-* prefill + tab switch works; admin/farmer/consumer sign-in redirects to /{role}/dashboard with role chip, logout button and fd_token in localStorage; wrong password shows 'Invalid email or password' in auth-error; duplicate signup shows backend 409 message; signup of a new consumer redirects to /consumer/dashboard; session survives reload via /auth/me; protected routes redirect to /login?redirect=...; quick-demo-* shortcuts still work (sessionStorage farmRole, no token) and grant demo access to /farmer/add-product; marketplace -> cart -> checkout -> order success works via SPA navigation. No blocking bugs found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/auth/login", "issue": "No brute-force protection / rate limiting or lockout — unlimited wrong-password attempts return 401 (playbook expected lockout after 5 fails). Acceptable for hackathon demo but flagged."},
+      {"endpoint": "CORS middleware", "issue": "allow_credentials=True combined with CORS_ORIGINS='*' is an invalid browser combination (wildcard + credentials). Harmless today because auth uses Bearer header, but set explicit origins if cookie auth is ever added."},
+      {"endpoint": "/api/auth/register", "issue": "Dead code: 'verified': True if role=='consumer' else True always evaluates to True — simplify to verified: True."},
+      {"endpoint": "app startup", "issue": "Uses deprecated @app.on_event('startup'/'shutdown'); prefer FastAPI lifespan context."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Login (signup tab)", "issue": "Password < 8 chars is blocked only by native HTML minLength — no visible auth-error message is rendered, so the user sees only the browser tooltip. Consider an inline error for consistency.", "selector": "[data-testid=\"input-password\"]", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Logout", "issue": "Clicking logout from a dashboard leaves the user on /login?redirect=/{role}/dashboard (ProtectedRoute redirect) instead of navigating to '/' as documented in auth_testing.md step 11. Token is correctly cleared and header shows 'Sign in' on other pages.", "affected_selectors": ["[data-testid=\"logout-button\"]"]},
+      {"flow": "Cart persistence", "issue": "Cart lives only in React state — a full page reload drops the basket (count 1 -> 0). Pre-existing behaviour; consider localStorage persistence.", "affected_selectors": ["[data-testid=\"nav-cart\"]"]},
+      {"flow": "Role-scoped dashboard URL", "issue": "Route /:role/dashboard has no role check, so a farmer opening /admin/dashboard stays on that URL (renders the farmer dashboard, no admin data leaked). Cosmetic URL/role mismatch.", "affected_selectors": []}
+    ],
+    "design_issues": [
+      {"screen": "Login page", "issues": ["Input placeholders and the 'or one-click demo' divider text are low-contrast light-green on dark-green background (borderline WCAG AA for small text)."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_auth.py",
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results_iteration3.xml"
+  ],
+  "action_items": [
+    "Optional: redirect to '/' after logout instead of leaving the user on /login?redirect=...",
+    "Optional: show inline auth-error for password < 8 chars on signup instead of relying on native validation only",
+    "Optional: persist cart to localStorage so reload doesn't empty the basket",
+    "Optional cleanup: remove dead 'verified' ternary, migrate on_event to lifespan, set explicit CORS origins if cookies are introduced"
+  ],
+  "critical_code_review_comments": [
+    "Auth implementation is sound: bcrypt ($2b$) hashing, unique index on users.email, emails normalized to lowercase, password_hash and _id never returned, JWT_SECRET read from env, register restricted to consumer|farmer via Pydantic pattern, seed_demo_users idempotent and refreshes password if changed.",
+    "No rate limiting on /api/auth/login — unlimited credential guessing possible.",
+    "server.py (269 lines) and App.js (607 lines) are within size limits but App.js is close to needing modularization (Login/Dashboard/Checkout could be split)."
+  ],
+  "updated_files": ["/app/backend/tests/test_auth.py"],
+  "success_rate": {"backend": "100% (24/24)", "frontend": "100% of auth flows; 1 minor UX deviation (logout landing page) and pre-existing cart-on-reload loss"},
+  "seed_data_creation": "Created a few TEST_ users via /api/auth/register (test_consumer_*, test_farmer_*, test_upper_* @example.com) — deleted in pytest module teardown via mongosh. One UI-created consumer (test_ui_<hex>@example.com) remains in DB from the Playwright signup test.",
+  "should_call_test_agent_after_fix": false,
+  "should_main_agent_self_test": true,
+  "test_credentials": "admin@farmdirect.in / Admin@123, farmer@farmdirect.in / Farmer@123, consumer@farmdirect.in / Consumer@123 (all verified working; token in localStorage key fd_token)",
+  "context_for_next_testing_agent": "Auth backend + frontend fully verified in iteration 3; regression suite lives at /app/backend/tests/test_auth.py (auth) and backend_test.py (listings/demo/orders). When testing cart flows, use SPA navigation (click [data-testid=nav-cart]) — page.goto/reload wipes the in-memory cart. Remaining open (minor) items: logout landing page, cart persistence, signup short-password inline error, no login rate limiting.",
+  "rca_of_the_issue": "Logout leaves user on /login?redirect=... because logout() only clears state while the user is still rendered inside ProtectedRoute, which immediately navigates to the login route with the current path as redirect. Cart loss on reload is because cart is plain useState in App with no storage layer."
+}
