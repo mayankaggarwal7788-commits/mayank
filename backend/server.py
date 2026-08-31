@@ -11,6 +11,7 @@ from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
 import uuid
+import secrets
 import bcrypt
 import jwt
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
@@ -116,6 +117,13 @@ class LoginRequest(BaseModel):
     email: EmailStr
     password: str
 
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    password: str = Field(min_length=8, max_length=128)
+
 
 # ============== Seed Data ==============
 LISTINGS = [
@@ -200,6 +208,53 @@ async def me(user: dict = Depends(get_current_user)):
 @api_router.post("/auth/logout")
 async def logout(user: dict = Depends(get_current_user)):
     return {"ok": True}
+
+
+@api_router.post("/auth/forgot-password")
+async def forgot_password(payload: ForgotPasswordRequest):
+    """Generate a reset token. For the demo, we return the token in the response
+    (a production build would email a link). Always returns 200 to avoid
+    leaking which emails exist."""
+    email = payload.email.lower().strip()
+    user = await db.users.find_one({"email": email})
+    reset_link = None
+    if user:
+        token = secrets.token_urlsafe(32)
+        await db.password_reset_tokens.insert_one({
+            "token": token,
+            "user_id": user["id"],
+            "email": email,
+            "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+            "used": False,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+        reset_link = f"/reset-password?token={token}"
+        logger.info(f"Password reset requested for {email}. Demo link: {reset_link}")
+    return {
+        "ok": True,
+        "message": "If an account exists for that email, a reset link has been generated.",
+        "demo_reset_link": reset_link,  # SIH demo aid — not present in production
+    }
+
+
+@api_router.post("/auth/reset-password")
+async def reset_password(payload: ResetPasswordRequest):
+    record = await db.password_reset_tokens.find_one({"token": payload.token})
+    if not record or record.get("used"):
+        raise HTTPException(status_code=400, detail="This reset link is invalid or already used.")
+    try:
+        expires_at = datetime.fromisoformat(record["expires_at"])
+    except Exception:
+        raise HTTPException(status_code=400, detail="Reset link has expired.")
+    if expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="Reset link has expired.")
+    await db.users.update_one(
+        {"id": record["user_id"]},
+        {"$set": {"password_hash": hash_password(payload.password)}},
+    )
+    await db.password_reset_tokens.update_one({"token": payload.token}, {"$set": {"used": True}})
+    return {"ok": True, "message": "Password updated. You can now sign in."}
+
 
 
 @api_router.post("/status", response_model=StatusCheck)

@@ -1,0 +1,19 @@
+{
+  "summary": "Frontend-only retest of the single HIGH-priority logout redirect bug from iteration_4 plus auth regression sweep. Logout now lands on '/' from protected routes (consumer dashboard, farmer/add-product, farmer/dashboard) and from public routes (/marketplace); fd_token removed; navbar returns to Sign in + Register. No stale ?redirect= param survives logout, so re-login goes to the role dashboard, not the old protected page. Session persists across full reload. Forgot-password -> demo reset link -> /reset-password renders. /impact big numbers now render rgb(27,67,50) (var(--deep)) on cream — good contrast. 7/7 checks passed.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/test_reports/iteration_5.json"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "Header.onLogout uses window.location.replace('/') — deterministic and verified working. Acceptable, though a router-native nav('/', {replace:true}) inside the logout state update would avoid the full reload if desired later.",
+    "Login form testids are input-email/input-password/auth-submit (not login-email-input). Keep these stable for future test agents."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "not tested (frontend-only request)", "frontend": "100% (7/7 flows)"},
+  "seed_data_creation": "none; used seeded demo accounts only",
+  "should_call_test_agent_after_fix": false,
+  "should_main_agent_self_test": false,
+  "test_credentials": "consumer@farmdirect.in/Consumer@123, farmer@farmdirect.in/Farmer@123, admin@farmdirect.in/Admin@123",
+  "context_for_next_testing_agent": "Login testids: input-email, input-password, auth-submit, tab-signin, tab-signup, forgot-password-link. Navbar: signin-link (Sign in), login-link (Register pill), logout-button, nav-marketplace/insights/impact, nav-cart. Reset page: reset-password-input, reset-confirm-input, reset-submit. Logout redirect bug from iteration_4 is FIXED and verified. Backend untouched since iteration 4 (see /app/backend/tests/test_auth.py, test_password_reset.py).",
+  "rca_of_the_issue": "Previous bug: nav()+setTimeout race let ProtectedRoute redirect to /login?redirect=... before the '/' navigation committed. Fix (window.location.replace('/')) forces a full reload with no token, so AuthProvider re-initialises unauthenticated on '/'. Verified across 4 logout scenarios."
+}

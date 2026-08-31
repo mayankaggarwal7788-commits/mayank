@@ -1,0 +1,50 @@
+{
+  "summary": "Iteration-4 full retest of FarmDirect auth: 36/36 backend pytest tests pass (regression auth suite + new forgot-password/reset-password suite). Frontend E2E covered navbar auth buttons (landing/marketplace/mobile), Register->signup tab deep link, full flow Register -> Refresh -> Logout -> Login again, protected-route redirect + redirect honouring, Forgot Password UI, /reset-password page validations, and marketplace/cart/checkout/order/insights/impact regression. One functional bug found: logging out while on a protected page lands the user on /login?redirect=... instead of '/'. Everything else in the review request verified working.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/auth/login", "issue": "No brute-force protection / rate limiting. 7 consecutive wrong-password attempts all returned 401 with no lockout or 429. Playbook expects lockout after 5 fails."},
+      {"endpoint": "CORS middleware (server.py:317)", "issue": "allow_credentials=True combined with allow_origins default '*' is an invalid CORS combination (browsers reject credentialed requests with wildcard origin). Harmless today because auth uses Bearer headers, but should be explicit origins from env."},
+      {"endpoint": "/api/auth/login", "issue": "No httpOnly cookie is set on login (token returned in body and stored in localStorage). get_current_user() has a cookie fallback that is never exercised. XSS-exposure noted; acceptable for demo but deviates from the playbook's httpOnly expectation."},
+      {"endpoint": "/api/auth/forgot-password", "issue": "Existing unused reset tokens are not invalidated when a new one is issued, and there is no per-email throttle (unbounded token creation in password_reset_tokens)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Header.onLogout (App.js:107)", "issue": "Logging out while on a protected page (/consumer/dashboard, /farmer/add-product) ends on /login?redirect=%2Fconsumer%2Fdashboard instead of '/'. Reproduced 2/2 times. Logout from a public page (/marketplace) correctly ends on '/'. Token IS cleared, but the user sees the login page with a stale redirect, and signing in bounces them back.", "selector": "[data-testid=logout-button]", "priority": "HIGH"},
+      {"component": "ResetPassword", "issue": "Entering a <8 char password does not produce a new error message - native minLength blocks submit and the previous error text ('Passwords do not match.') stays on screen, which is misleading. Consider clearing err on input change or using noValidate + JS validation.", "selector": "[data-testid=reset-error]", "priority": "LOW"},
+      {"component": "Order tracking page", "issue": "Header shows hardcoded 'ORDER FD-240618' while the route is /order/FD-260831-CC023 - order id from the URL is ignored (pre-existing mock).", "selector": "[data-testid=order-shop-more]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/impact bottom stats band", "issues": ["Big numbers ('3.2', '\u20b938k', '1,240') render as color #d7ecda on the cream #f8f7f2 background => ~1.1:1 contrast, effectively invisible. CSS rule '.impact-metrics strong,.impact-number strong{color:#d7ecda}' shares a light colour intended for the dark .impact-strip; .impact-number needs a dark colour (e.g. var(--deep))."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_auth.py",
+    "/app/backend/tests/test_password_reset.py",
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results_iteration4.xml"
+  ],
+  "action_items": [
+    "Fix logout destination when on a protected route: the nav('/')-then-setTimeout(logout) race lets ProtectedRoute re-render with role=null while location is still the protected path, and its <Navigate replace> overwrites the '/' entry. Suggested fix: `const onLogout = () => { logout(); window.location.replace('/'); }` (clean full reload) or gate ProtectedRoute's redirect behind a 'justLoggedOut' flag / use flushSync so the '/' navigation commits before the auth state update.",
+    "Fix /impact stat number contrast (scope the light colour to .impact-strip only).",
+    "Clear the reset-password error message when inputs change, or use noValidate so the <8 char rule surfaces its own message.",
+    "Optional hardening: add login rate limiting/lockout, set explicit CORS origins instead of '*' when allow_credentials=True, and invalidate prior unused reset tokens on new forgot-password requests."
+  ],
+  "critical_code_review_comments": [
+    "App.js Header.onLogout relies on a setTimeout race between router navigation and auth state clearing - inherently flaky; make logout deterministic.",
+    "server.py CORS: allow_credentials=True with wildcard origins is silently non-functional for credentialed requests.",
+    "password_reset_tokens has no TTL index; expired/used tokens accumulate forever. Add a MongoDB TTL index or cleanup.",
+    "server.py uses deprecated @app.on_event('startup'/'shutdown'); migrate to lifespan handlers.",
+    "register(): `\"verified\": True if payload.role == \"consumer\" else True` is a no-op ternary - simplify to True."
+  ],
+  "updated_files": ["/app/backend/tests/test_password_reset.py", "/app/test_reports/iteration_4.json"],
+  "success_rate": {"backend": "100% (36/36 pytest)", "frontend": "93% (1 of 15 verified flows failing - logout destination)"},
+  "seed_data_creation": "Registered throwaway consumer uitest_z8syuhsr@example.com / TestPass123 via the UI for the E2E flow (not cleaned up). Backend pytest users are prefixed test_* and deleted in fixture teardown. admin@farmdirect.in password was reset via the UI reset-password flow and restored to Admin@123 (verified by a successful login afterwards).",
+  "should_call_test_agent_after_fix": false,
+  "should_main_agent_self_test": true,
+  "test_credentials": "admin@farmdirect.in/Admin@123, farmer@farmdirect.in/Farmer@123, consumer@farmdirect.in/Consumer@123 (all verified working; JWT in localStorage key fd_token)",
+  "context_for_next_testing_agent": "Backend suites: /app/backend/tests/test_auth.py (auth CRUD, 22 tests) and /app/backend/tests/test_password_reset.py (forgot/reset, 12 tests incl. single-use token, expiry via mongosh mutation, structural expires_at ~1h check). Both green. VERIFIED PASSING in UI: navbar signin-link + green Register pill on / and /marketplace and mobile 390px (no overflow); Register deep-link opens tab-signup with class 'active'; all requested data-testids exist on /login; register -> /consumer/dashboard with chip 'UI' + logout icon + fd_token; hard reload keeps session; login again works; /farmer/add-product while logged out redirects to /login?redirect=%2Ffarmer%2Fadd-product and farmer sign-in lands on the add-product form (form renders - an earlier 'blank page' report was a timing flake); forgot mode hides password + submit reads 'Send reset link'; forgot-success + use-reset-link works; /reset-password mismatch error, success card and ~1.6s auto-redirect to /login work; submit disabled with no token. ONLY remaining functional defect: logout from a protected page lands on /login?redirect=... instead of '/'. Re-verify just that after the fix.",
+  "rca_of_the_issue": "Logout bug RCA: Header.onLogout does `nav('/', {replace:true}); setTimeout(logout, 0);`. The observed URL /login?redirect=%2Fconsumer%2Fdashboard proves ProtectedRoute computed loc.pathname === '/consumer/dashboard' with role === null, i.e. the auth-clearing state update was rendered while the router location was still the protected route, and ProtectedRoute's <Navigate replace> then replaced the '/' history entry. Because both navigations use replace, the user is left on /login with a stale redirect param. Reproduction: sign in as consumer@farmdirect.in -> land on /consumer/dashboard -> click [data-testid=logout-button] -> URL becomes /login?redirect=%2Fconsumer%2Fdashboard (2/2 runs). Same click from /marketplace correctly yields '/'. Mitigation: make logout deterministic (clear auth then hard-navigate to '/', or suppress ProtectedRoute's redirect during logout)."
+}

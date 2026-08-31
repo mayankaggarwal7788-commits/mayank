@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import axios from "axios";
-import { ArrowRight, BadgeCheck, BarChart3, ChevronDown, ChevronRight, CircleUserRound, Leaf, LogOut, Mail, MapPin, Minus, PackageCheck, Plus, Search, ShoppingBag, Sparkles, Store, Truck, Users, X } from "lucide-react";
+import { ArrowRight, BadgeCheck, BarChart3, ChevronDown, ChevronRight, CircleUserRound, KeyRound, Leaf, LogOut, Mail, MapPin, Minus, PackageCheck, Plus, Search, ShoppingBag, Sparkles, Store, Truck, Users, X } from "lucide-react";
 import "@/App.css";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -104,7 +104,7 @@ const matchRate = p => rates.find(r => r.crop.toLowerCase().includes(p.crop_name
 function Header({ cartCount }) {
   const { role, user, demoRole, displayName, logout } = useAuth();
   const nav = useNavigate();
-  const onLogout = () => { nav("/", { replace: true }); setTimeout(logout, 0); };
+  const onLogout = () => { logout(); window.location.replace("/"); };
   return (
     <header className="topbar">
       <Link to="/" className="brand" data-testid="brand-home"><span className="brand-mark"><Leaf size={19}/></span><span>Farm<span>Direct</span></span></Link>
@@ -124,7 +124,10 @@ function Header({ cartCount }) {
             <button className="icon-btn" onClick={onLogout} title="Sign out" data-testid="logout-button"><LogOut size={15}/></button>
           </div>
         ) : (
-          <Link to="/login" className="login-link" data-testid="login-link">Sign in</Link>
+          <>
+            <Link to="/login" className="signin-link" data-testid="signin-link">Sign in</Link>
+            <Link to="/login?mode=signup" className="signup-btn" data-testid="login-link">Register <ArrowRight size={14}/></Link>
+          </>
         )}
       </div>
     </header>
@@ -404,10 +407,12 @@ function Login() {
   const { login, register, startDemo } = useAuth();
   const nav = useNavigate();
   const loc = useLocation();
-  const redirect = new URLSearchParams(loc.search).get("redirect");
-  const preRole = new URLSearchParams(loc.search).get("role");
+  const params = new URLSearchParams(loc.search);
+  const redirect = params.get("redirect");
+  const preRole = params.get("role");
+  const initialMode = params.get("mode") === "signup" ? "signup" : "signin";
 
-  const [mode, setMode] = useState("signin"); // signin | signup
+  const [mode, setMode] = useState(initialMode); // signin | signup | forgot
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -415,6 +420,7 @@ function Login() {
   const [location, setLocation] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [forgotResult, setForgotResult] = useState(null);
 
   const goAfter = (user) => {
     if (redirect) nav(redirect);
@@ -428,10 +434,13 @@ function Login() {
       if (mode === "signin") {
         const u = await login(email, password);
         goAfter(u);
-      } else {
+      } else if (mode === "signup") {
         if (password.length < 8) throw new Error("Password must be at least 8 characters.");
         const u = await register({ email, password, name, role, location: location || null });
         goAfter(u);
+      } else if (mode === "forgot") {
+        const { data } = await axios.post(`${API}/auth/forgot-password`, { email });
+        setForgotResult(data);
       }
     } catch (e) {
       setErr(formatErr(e.response?.data?.detail) || e.message);
@@ -442,10 +451,19 @@ function Login() {
     if (kind === "admin") { setEmail("admin@farmdirect.in"); setPassword("Admin@123"); }
     if (kind === "farmer") { setEmail("farmer@farmdirect.in"); setPassword("Farmer@123"); }
     if (kind === "consumer") { setEmail("consumer@farmdirect.in"); setPassword("Consumer@123"); }
-    setMode("signin");
+    setMode("signin"); setErr(""); setForgotResult(null);
   };
 
   const quickDemo = async (r) => { startDemo(r); nav(`/${r}/dashboard`); };
+
+  const switchMode = (m) => { setMode(m); setErr(""); setForgotResult(null); };
+
+  const titleH1 = mode === "signin" ? <>Sign in to your<br/><em>account.</em></>
+    : mode === "signup" ? <>Create your<br/><em>account.</em></>
+    : <>Reset your<br/><em>password.</em></>;
+  const titleSub = mode === "signin" ? "Enter your email and password to continue. New here? Create an account or explore the demo below."
+    : mode === "signup" ? "Join the pilot. Consumers get transparent prices, farmers keep more of what they earn."
+    : "Enter your email — we'll generate a reset link you can use to set a new password.";
 
   return (
     <main className="login-page">
@@ -453,52 +471,82 @@ function Login() {
       <div className="login-shell">
         <div className="login-wrap">
           <div className="eyebrow">WELCOME TO FARMDIRECT</div>
-          <h1>{mode === "signin" ? <>Sign in to your<br/><em>account.</em></> : <>Create your<br/><em>account.</em></>}</h1>
-          <p>{mode === "signin" ? "Enter your email and password to continue. New here? Create an account or explore the demo below." : "Join the pilot. Consumers get transparent prices, farmers keep more of what they earn."}</p>
+          <h1>{titleH1}</h1>
+          <p>{titleSub}</p>
 
           <div className="auth-tabs">
-            <button className={mode==="signin"?"active":""} onClick={()=>{setMode("signin");setErr("");}} data-testid="tab-signin">Sign in</button>
-            <button className={mode==="signup"?"active":""} onClick={()=>{setMode("signup");setErr("");}} data-testid="tab-signup">Create account</button>
+            <button className={mode==="signin"?"active":""} onClick={()=>switchMode("signin")} data-testid="tab-signin">Sign in</button>
+            <button className={mode==="signup"?"active":""} onClick={()=>switchMode("signup")} data-testid="tab-signup">Create account</button>
           </div>
 
-          <form className="auth-form" onSubmit={onSubmit}>
-            {mode === "signup" && (
-              <label>Full name
-                <input value={name} onChange={e=>setName(e.target.value)} required data-testid="input-name" placeholder="Your name"/>
+          {mode === "forgot" && forgotResult ? (
+            <div className="forgot-success" data-testid="forgot-success">
+              <div className="success-icon-sm"><KeyRound size={20}/></div>
+              <h3>Reset link generated</h3>
+              <p>{forgotResult.message}</p>
+              {forgotResult.demo_reset_link && (
+                <div className="demo-link-card">
+                  <span className="demo-pill">DEMO MODE</span>
+                  <p>In production this would be emailed to you. For SIH judges, use the link below:</p>
+                  <Link to={forgotResult.demo_reset_link} className="primary-btn full" data-testid="use-reset-link">Open reset link <ArrowRight size={16}/></Link>
+                </div>
+              )}
+              <button className="linky" onClick={()=>switchMode("signin")} data-testid="back-to-signin">← Back to sign in</button>
+            </div>
+          ) : (
+            <form className="auth-form" onSubmit={onSubmit}>
+              {mode === "signup" && (
+                <label>Full name
+                  <input value={name} onChange={e=>setName(e.target.value)} required data-testid="input-name" placeholder="Your name"/>
+                </label>
+              )}
+              <label>Email
+                <input type="email" value={email} onChange={e=>setEmail(e.target.value)} required data-testid="input-email" placeholder="you@example.com"/>
               </label>
-            )}
-            <label>Email
-              <input type="email" value={email} onChange={e=>setEmail(e.target.value)} required data-testid="input-email" placeholder="you@example.com"/>
-            </label>
-            <label>Password
-              <input type="password" value={password} onChange={e=>setPassword(e.target.value)} required minLength={mode==="signup"?8:1} data-testid="input-password" placeholder={mode==="signup"?"At least 8 characters":"Your password"}/>
-            </label>
-            {mode === "signup" && (
-              <>
-                <label>I am joining as
-                  <select value={role} onChange={e=>setRole(e.target.value)} data-testid="input-role">
-                    <option value="consumer">Consumer — buying direct</option>
-                    <option value="farmer">Farmer — selling my harvest</option>
-                  </select>
+              {mode !== "forgot" && (
+                <label>Password
+                  <input type="password" value={password} onChange={e=>setPassword(e.target.value)} required minLength={mode==="signup"?8:1} data-testid="input-password" placeholder={mode==="signup"?"At least 8 characters":"Your password"}/>
                 </label>
-                <label>Location <small>(optional)</small>
-                  <input value={location} onChange={e=>setLocation(e.target.value)} data-testid="input-location" placeholder="City, State"/>
-                </label>
-              </>
-            )}
-            {err && <div className="auth-error" data-testid="auth-error">{err}</div>}
-            <button className="primary-btn full" disabled={busy} type="submit" data-testid="auth-submit">
-              {busy ? "Please wait…" : mode === "signin" ? "Sign in" : "Create account"} <ArrowRight size={16}/>
-            </button>
-          </form>
+              )}
+              {mode === "signup" && (
+                <>
+                  <label>I am joining as
+                    <select value={role} onChange={e=>setRole(e.target.value)} data-testid="input-role">
+                      <option value="consumer">Consumer — buying direct</option>
+                      <option value="farmer">Farmer — selling my harvest</option>
+                    </select>
+                  </label>
+                  <label>Location <small>(optional)</small>
+                    <input value={location} onChange={e=>setLocation(e.target.value)} data-testid="input-location" placeholder="City, State"/>
+                  </label>
+                </>
+              )}
+              {mode === "signin" && (
+                <div className="forgot-row">
+                  <button type="button" className="linky" onClick={()=>switchMode("forgot")} data-testid="forgot-password-link">Forgot password?</button>
+                </div>
+              )}
+              {err && <div className="auth-error" data-testid="auth-error">{err}</div>}
+              <button className="primary-btn full" disabled={busy} type="submit" data-testid="auth-submit">
+                {busy ? "Please wait…" : mode === "signin" ? "Sign in" : mode === "signup" ? "Create account" : "Send reset link"} <ArrowRight size={16}/>
+              </button>
+              {mode === "forgot" && (
+                <button type="button" className="linky center" onClick={()=>switchMode("signin")} data-testid="cancel-forgot">← Back to sign in</button>
+              )}
+            </form>
+          )}
 
-          <div className="auth-divider"><span>or one-click demo</span></div>
-          <div className="demo-buttons">
-            <button onClick={()=>fillDemo("consumer")} data-testid="fill-demo-consumer"><Mail size={14}/> Use consumer demo login</button>
-            <button onClick={()=>fillDemo("farmer")} data-testid="fill-demo-farmer"><Mail size={14}/> Use farmer demo login</button>
-            <button onClick={()=>fillDemo("admin")} data-testid="fill-demo-admin"><Mail size={14}/> Use admin demo login</button>
-          </div>
-          <p className="demo-note">Prefer the classic shortcut? <button className="linky" onClick={()=>quickDemo("consumer")} data-testid="quick-demo-consumer">Consumer</button> · <button className="linky" onClick={()=>quickDemo("farmer")} data-testid="quick-demo-farmer">Farmer</button> · <button className="linky" onClick={()=>quickDemo("admin")} data-testid="quick-demo-admin">Admin</button></p>
+          {mode !== "forgot" && (
+            <>
+              <div className="auth-divider"><span>or one-click demo</span></div>
+              <div className="demo-buttons">
+                <button onClick={()=>fillDemo("consumer")} data-testid="fill-demo-consumer"><Mail size={14}/> Use consumer demo login</button>
+                <button onClick={()=>fillDemo("farmer")} data-testid="fill-demo-farmer"><Mail size={14}/> Use farmer demo login</button>
+                <button onClick={()=>fillDemo("admin")} data-testid="fill-demo-admin"><Mail size={14}/> Use admin demo login</button>
+              </div>
+              <p className="demo-note">Prefer the classic shortcut? <button className="linky" onClick={()=>quickDemo("consumer")} data-testid="quick-demo-consumer">Consumer</button> · <button className="linky" onClick={()=>quickDemo("farmer")} data-testid="quick-demo-farmer">Farmer</button> · <button className="linky" onClick={()=>quickDemo("admin")} data-testid="quick-demo-admin">Admin</button></p>
+            </>
+          )}
         </div>
 
         <aside className="login-side">
@@ -508,6 +556,74 @@ function Login() {
             <li><ShoppingBag size={16}/> Consumers: shop transparent prices.</li>
             <li><Store size={16}/> Farmers: publish listings, earn more.</li>
             <li><BarChart3 size={16}/> Admin: monitor the direct marketplace.</li>
+          </ul>
+        </aside>
+      </div>
+    </main>
+  );
+}
+
+function ResetPassword() {
+  const nav = useNavigate();
+  const loc = useLocation();
+  const token = new URLSearchParams(loc.search).get("token") || "";
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+
+  const onSubmit = async (e) => {
+    e.preventDefault();
+    setErr("");
+    if (password.length < 8) { setErr("Password must be at least 8 characters."); return; }
+    if (password !== confirm) { setErr("Passwords do not match."); return; }
+    setBusy(true);
+    try {
+      await axios.post(`${API}/auth/reset-password`, { token, password });
+      setDone(true);
+      setTimeout(() => nav("/login"), 1600);
+    } catch (e) {
+      setErr(formatErr(e.response?.data?.detail) || e.message);
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <main className="login-page">
+      <Link to="/" className="brand" data-testid="reset-brand"><span className="brand-mark"><Leaf size={19}/></span><span>Farm<span>Direct</span></span></Link>
+      <div className="login-shell">
+        <div className="login-wrap">
+          <div className="eyebrow">SECURITY</div>
+          <h1>Set a new<br/><em>password.</em></h1>
+          <p>Choose a strong password (at least 8 characters). You'll be able to sign in right after.</p>
+          {done ? (
+            <div className="forgot-success" data-testid="reset-success">
+              <div className="success-icon-sm"><BadgeCheck size={20}/></div>
+              <h3>Password updated</h3>
+              <p>Taking you to the sign-in page…</p>
+            </div>
+          ) : (
+            <form className="auth-form" onSubmit={onSubmit}>
+              <label>New password
+                <input type="password" value={password} onChange={e=>setPassword(e.target.value)} minLength={8} required data-testid="reset-password-input" placeholder="At least 8 characters"/>
+              </label>
+              <label>Confirm password
+                <input type="password" value={confirm} onChange={e=>setConfirm(e.target.value)} minLength={8} required data-testid="reset-confirm-input" placeholder="Type it again"/>
+              </label>
+              {err && <div className="auth-error" data-testid="reset-error">{err}</div>}
+              {!token && <div className="auth-error">Missing reset token. Return to the sign-in page and request a new link.</div>}
+              <button className="primary-btn full" disabled={busy || !token} type="submit" data-testid="reset-submit">
+                {busy ? "Updating…" : "Update password"} <ArrowRight size={16}/>
+              </button>
+            </form>
+          )}
+        </div>
+        <aside className="login-side">
+          <div className="eyebrow light">KEEP YOUR ACCOUNT SAFE</div>
+          <h2>Your food story<br/><em>stays yours.</em></h2>
+          <ul>
+            <li><KeyRound size={16}/> Passwords are stored hashed (bcrypt).</li>
+            <li><BadgeCheck size={16}/> Only you can change it with this link.</li>
           </ul>
         </aside>
       </div>
@@ -587,6 +703,7 @@ function AppRoutes() {
       <Route path="/checkout" element={<Checkout cart={cart} clear={()=>setCart([])}/>}/>
       <Route path="/order/:id" element={<Order/>}/>
       <Route path="/login" element={<Login/>}/>
+      <Route path="/reset-password" element={<ResetPassword/>}/>
       <Route path="/farmer/add-product" element={<ProtectedRoute roles={["farmer"]}><AddProduct/></ProtectedRoute>}/>
       <Route path="/:role/dashboard" element={<ProtectedRoute><Dashboard/></ProtectedRoute>}/>
     </Routes>
