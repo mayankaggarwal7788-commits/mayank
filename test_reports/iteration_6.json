@@ -1,0 +1,43 @@
+{
+  "summary": "Full backend + frontend test of the new Profile Settings feature. Backend: created /app/backend/tests/test_profile.py (17 passed, 1 skipped) covering PATCH /api/auth/profile (401 no token, 401 bad token, 422 empty name, update+persist via /auth/me, extra fields email/role/id ignored, name trimming, no password_hash/_id leak) and POST /api/auth/change-password (401 no token, 401 wrong current, 400 same password, 422 <8 chars, end-to-end: old password rejected + new accepted). Regression: test_auth.py + test_password_reset.py = 33/33 passed. Frontend: 14/15 checks passed via Playwright — signed-out /profile -> /login?redirect=%2Fprofile then login lands on /profile; header shows active-role-button + profile-button + logout-button for real users and NO profile-button for DEMO sessions; demo-only session hitting /profile redirects to /login?redirect=/profile; profile form renders both cards with all expected data-testids, email+role disabled; name/location update shows profile-success and persists across hard reload; wrong current password -> 'Current password is incorrect.'; mismatch -> 'New passwords do not match.'; valid change -> password-success, logout, old password rejected ('Invalid email or password'), new password logs in. Marketplace regression OK (6 product cards). All seeded data restored: consumer@farmdirect.in password back to Consumer@123, name 'Aarav Sharma', location 'Karnal, India' (verified via API); 4 TEST_ users deleted from Mongo.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "CORS middleware", "issue": "allow_credentials=True combined with CORS_ORIGINS=\"*\" — browsers reject credentialed wildcard origins. Harmless today (Bearer token in header, no cookies), but set explicit origins before production deploy."},
+      {"endpoint": "/api/auth/login", "issue": "No brute-force lockout / rate limiting on repeated failed logins (playbook item). Design uses localStorage JWT, no httpOnly cookie — intentional per /app/memory/test_credentials.md, but worth noting for the live deploy."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Profile / Change password form", "issue": "The client-side message 'New password must be at least 8 characters.' is unreachable: the new/confirm inputs carry HTML5 minLength={8}+required, so the browser blocks submit before savePassword() runs. Worse, the previously shown password-error (e.g. 'New passwords do not match.') stays on screen, so the user sees a misleading stale error with no native tooltip guidance in some browsers. Suggest dropping minLength from the inputs (keep the JS check) or clearing pwErr on input change.", "selector": "[data-testid=\"new-password-input\"], [data-testid=\"password-error\"]", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/profile", "issues": ["Layout, contrast and spacing of the two cards look good at 1920px; disabled email/role fields are visually distinct. No issues found."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_profile.py",
+    "/app/backend/tests/test_auth.py",
+    "/app/backend/tests/test_password_reset.py",
+    "/app/test_reports/pytest/pytest_results_iteration6.xml"
+  ],
+  "action_items": [
+    "Remove minLength={8} from new/confirm password inputs (or reset pwErr in onChange) so the JS 'New password must be at least 8 characters.' error is actually shown instead of a stale mismatch error.",
+    "Before live deploy: set backend CORS_ORIGINS to explicit origins (allow_credentials=True + '*' is invalid for credentialed requests)."
+  ],
+  "critical_code_review_comments": [
+    "PATCH /auth/profile always overwrites location with payload.location, so a client sending only {name} silently wipes an existing location. Consider exclude_unset semantics if partial PATCHes are ever sent from another client (current UI always sends both, so no user-visible bug).",
+    "change-password does not rotate/invalidate the existing JWT; the old token stays valid for 7 days after a password change. Acceptable for demo, but a logout-all/token-version field would be the correct behaviour.",
+    "Profile() initialises name/location from useState(user?.name) — safe only because ProtectedRoute blocks render until ready; if that guard is ever removed the fields would stay empty. A useEffect sync on `user` would be more robust.",
+    "server.py is 356 lines and App.js is 837 lines — App.js is over the 700-line guideline and should be split into components/ modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_profile.py"],
+  "success_rate": {"backend": "100% (50/50 tests across test_profile.py, test_auth.py, test_password_reset.py; 1 informational skip)", "frontend": "93% (14/15 checks; only the <8-char inline error message failed)"},
+  "seed_data_creation": "Temporary users test_profile_*@example.com and test_reset_*@example.com created by pytest; all deleted after the run. Seeded demo accounts verified intact (all 3 login 200).",
+  "should_call_test_agent_after_fix": false,
+  "should_main_agent_self_test": true,
+  "test_credentials": "consumer@farmdirect.in/Consumer@123 (restored), farmer@farmdirect.in/Farmer@123, admin@farmdirect.in/Admin@123",
+  "context_for_next_testing_agent": "Profile testids verified working: profile-button (header, real users only), profile-name-input, profile-email-input (disabled), profile-role-input (disabled), profile-location-input, save-profile-button, profile-success, profile-error, current-password-input, new-password-input, confirm-password-input, change-password-button, password-success, password-error. Login testids: input-email, input-password, auth-submit. Backend suite: /app/backend/tests/test_profile.py (run with `cd /app/backend && pytest tests/ -q`). bcrypt hashes verified $2b$12$; seed_demo_users is idempotent AND refreshes the password if it drifts, so a backend restart self-heals seeded credentials.",
+  "rca_of_the_issue": "The only failing expectation ('New password must be at least 8 characters.') is caused by HTML5 constraint validation: minLength={8} on new-password-input prevents form submission, so React's savePassword handler (which owns that message) never executes and the previous error text remains rendered."
+}

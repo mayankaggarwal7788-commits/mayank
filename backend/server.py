@@ -124,6 +124,14 @@ class ResetPasswordRequest(BaseModel):
     token: str
     password: str = Field(min_length=8, max_length=128)
 
+class UpdateProfileRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    location: Optional[str] = None
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8, max_length=128)
+
 
 # ============== Seed Data ==============
 LISTINGS = [
@@ -254,6 +262,30 @@ async def reset_password(payload: ResetPasswordRequest):
     )
     await db.password_reset_tokens.update_one({"token": payload.token}, {"$set": {"used": True}})
     return {"ok": True, "message": "Password updated. You can now sign in."}
+
+
+@api_router.patch("/auth/profile")
+async def update_profile(payload: UpdateProfileRequest, user: dict = Depends(get_current_user)):
+    await db.users.update_one(
+        {"id": user["id"]},
+        {"$set": {"name": payload.name.strip(), "location": payload.location}},
+    )
+    updated = await db.users.find_one({"id": user["id"]}, {"_id": 0})
+    return _user_public(updated)
+
+
+@api_router.post("/auth/change-password")
+async def change_password(payload: ChangePasswordRequest, user: dict = Depends(get_current_user)):
+    if not verify_password(payload.current_password, user.get("password_hash", "")):
+        raise HTTPException(status_code=401, detail="Current password is incorrect.")
+    if payload.current_password == payload.new_password:
+        raise HTTPException(status_code=400, detail="New password must be different from the current one.")
+    await db.users.update_one(
+        {"id": user["id"]},
+        {"$set": {"password_hash": hash_password(payload.new_password)}},
+    )
+    return {"ok": True, "message": "Password updated."}
+
 
 
 

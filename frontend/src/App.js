@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import axios from "axios";
-import { ArrowRight, BadgeCheck, BarChart3, ChevronDown, ChevronRight, CircleUserRound, KeyRound, Leaf, LogOut, Mail, MapPin, Minus, PackageCheck, Plus, Search, ShoppingBag, Sparkles, Store, Truck, Users, X } from "lucide-react";
+import { ArrowRight, BadgeCheck, BarChart3, ChevronDown, ChevronRight, CircleUserRound, KeyRound, Leaf, LogOut, Mail, MapPin, Minus, PackageCheck, Plus, Search, Settings, ShoppingBag, Sparkles, Store, Truck, Users, X } from "lucide-react";
 import "@/App.css";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -67,12 +67,22 @@ function AuthProvider({ children }) {
     sessionStorage.setItem("farmRole", role);
   };
 
+  const updateProfile = async (updates) => {
+    const { data } = await axios.patch(`${API}/auth/profile`, updates);
+    setUser(data);
+    return data;
+  };
+
+  const changePassword = async (current_password, new_password) => {
+    await axios.post(`${API}/auth/change-password`, { current_password, new_password });
+  };
+
   // "effective" role: real user's role wins; else demo role
   const role = user?.role || demoRole || null;
   const displayName = user?.name || (demoRole === "farmer" ? "Suresh" : demoRole === "admin" ? "FarmDirect team" : demoRole === "consumer" ? "Aarav" : "");
 
   return (
-    <AuthCtx.Provider value={{ user, role, demoRole, displayName, ready, login, register, logout, startDemo }}>
+    <AuthCtx.Provider value={{ user, role, demoRole, displayName, ready, login, register, logout, startDemo, updateProfile, changePassword }}>
       {children}
     </AuthCtx.Provider>
   );
@@ -121,6 +131,7 @@ function Header({ cartCount }) {
             <button className="role-chip" onClick={() => nav(`/${role}/dashboard`)} data-testid="active-role-button">
               <CircleUserRound size={16}/> {user ? displayName.split(" ")[0] : role}{demoRole && !user && <em className="demo-tag">DEMO</em>}
             </button>
+            {user && <button className="icon-btn" onClick={() => nav("/profile")} title="Profile settings" data-testid="profile-button"><Settings size={15}/></button>}
             <button className="icon-btn" onClick={onLogout} title="Sign out" data-testid="logout-button"><LogOut size={15}/></button>
           </div>
         ) : (
@@ -631,6 +642,107 @@ function ResetPassword() {
   );
 }
 
+function Profile() {
+  const { user, updateProfile, changePassword } = useAuth();
+  const nav = useNavigate();
+  useEffect(() => { if (!user) nav("/login?redirect=/profile", { replace: true }); }, [user, nav]);
+  const [name, setName] = useState(user?.name || "");
+  const [location, setLocation] = useState(user?.location || "");
+  const [profileMsg, setProfileMsg] = useState(null);
+  const [profileErr, setProfileErr] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  const [current, setCurrent] = useState("");
+  const [nextPw, setNextPw] = useState("");
+  const [confirmPw, setConfirmPw] = useState("");
+  const [pwMsg, setPwMsg] = useState(null);
+  const [pwErr, setPwErr] = useState("");
+  const [savingPw, setSavingPw] = useState(false);
+
+  const saveProfile = async (e) => {
+    e.preventDefault();
+    setProfileErr(""); setProfileMsg(null); setSavingProfile(true);
+    try {
+      await updateProfile({ name, location: location || null });
+      setProfileMsg("Your details have been updated.");
+    } catch (e) {
+      setProfileErr(formatErr(e.response?.data?.detail) || e.message);
+    } finally { setSavingProfile(false); }
+  };
+
+  const savePassword = async (e) => {
+    e.preventDefault();
+    setPwErr(""); setPwMsg(null);
+    if (nextPw.length < 8) { setPwErr("New password must be at least 8 characters."); return; }
+    if (nextPw !== confirmPw) { setPwErr("New passwords do not match."); return; }
+    setSavingPw(true);
+    try {
+      await changePassword(current, nextPw);
+      setPwMsg("Password updated. Use it next time you sign in.");
+      setCurrent(""); setNextPw(""); setConfirmPw("");
+    } catch (e) {
+      setPwErr(formatErr(e.response?.data?.detail) || e.message);
+    } finally { setSavingPw(false); }
+  };
+
+  if (!user) return <Shell><main className="page-loading">Loading…</main></Shell>;
+
+  return (
+    <Shell>
+      <main className="profile-page">
+        <div className="eyebrow">ACCOUNT SETTINGS</div>
+        <h1>Your FarmDirect<br/><em>profile.</em></h1>
+        <p className="profile-sub">Update your details or change your password. Your email and role are managed by FarmDirect and can only be updated by an admin.</p>
+
+        <div className="profile-grid">
+          <section className="profile-card">
+            <div className="panel-heading"><div><div className="eyebrow">PROFILE DETAILS</div><h2>Who you are</h2></div><CircleUserRound size={19}/></div>
+            <form className="profile-form" onSubmit={saveProfile}>
+              <label>Full name
+                <input value={name} onChange={e=>setName(e.target.value)} required data-testid="profile-name-input" placeholder="Your name"/>
+              </label>
+              <label>Email <small>(read-only)</small>
+                <input value={user?.email || ""} disabled data-testid="profile-email-input"/>
+              </label>
+              <label>Role <small>(read-only)</small>
+                <input value={user?.role || ""} disabled data-testid="profile-role-input"/>
+              </label>
+              <label>Location
+                <input value={location} onChange={e=>setLocation(e.target.value)} data-testid="profile-location-input" placeholder="City, State"/>
+              </label>
+              {profileMsg && <div className="profile-msg success" data-testid="profile-success">{profileMsg}</div>}
+              {profileErr && <div className="profile-msg error" data-testid="profile-error">{profileErr}</div>}
+              <button className="primary-btn" disabled={savingProfile} type="submit" data-testid="save-profile-button">
+                {savingProfile ? "Saving…" : "Save details"} <ArrowRight size={16}/>
+              </button>
+            </form>
+          </section>
+
+          <section className="profile-card">
+            <div className="panel-heading"><div><div className="eyebrow">SECURITY</div><h2>Change your password</h2></div><KeyRound size={19}/></div>
+            <form className="profile-form" onSubmit={savePassword}>
+              <label>Current password
+                <input type="password" value={current} onChange={e=>{setCurrent(e.target.value);setPwErr("");setPwMsg(null);}} required data-testid="current-password-input" placeholder="Your current password"/>
+              </label>
+              <label>New password
+                <input type="password" value={nextPw} onChange={e=>{setNextPw(e.target.value);setPwErr("");setPwMsg(null);}} required data-testid="new-password-input" placeholder="At least 8 characters"/>
+              </label>
+              <label>Confirm new password
+                <input type="password" value={confirmPw} onChange={e=>{setConfirmPw(e.target.value);setPwErr("");setPwMsg(null);}} required data-testid="confirm-password-input" placeholder="Type it again"/>
+              </label>
+              {pwMsg && <div className="profile-msg success" data-testid="password-success">{pwMsg}</div>}
+              {pwErr && <div className="profile-msg error" data-testid="password-error">{pwErr}</div>}
+              <button className="primary-btn" disabled={savingPw} type="submit" data-testid="change-password-button">
+                {savingPw ? "Updating…" : "Update password"} <ArrowRight size={16}/>
+              </button>
+            </form>
+          </section>
+        </div>
+      </main>
+    </Shell>
+  );
+}
+
 function Impact() {
   return (
     <Shell><main className="impact-page">
@@ -704,6 +816,7 @@ function AppRoutes() {
       <Route path="/order/:id" element={<Order/>}/>
       <Route path="/login" element={<Login/>}/>
       <Route path="/reset-password" element={<ResetPassword/>}/>
+      <Route path="/profile" element={<ProtectedRoute><Profile/></ProtectedRoute>}/>
       <Route path="/farmer/add-product" element={<ProtectedRoute roles={["farmer"]}><AddProduct/></ProtectedRoute>}/>
       <Route path="/:role/dashboard" element={<ProtectedRoute><Dashboard/></ProtectedRoute>}/>
     </Routes>
