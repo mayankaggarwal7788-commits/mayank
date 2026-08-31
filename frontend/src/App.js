@@ -1,7 +1,7 @@
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import axios from "axios";
-import { ArrowRight, BadgeCheck, BarChart3, ChevronDown, ChevronRight, CircleUserRound, KeyRound, Leaf, LogOut, Mail, MapPin, Minus, PackageCheck, Plus, Search, Settings, ShoppingBag, Sparkles, Store, Truck, Users, X } from "lucide-react";
+import { ArrowRight, BadgeCheck, BarChart3, ChevronDown, ChevronRight, CircleUserRound, KeyRound, Leaf, LogOut, Mail, MapPin, MessageCircle, Minus, PackageCheck, Plus, Search, Send, Settings, ShoppingBag, Sparkles, Store, Truck, Users, X } from "lucide-react";
 import "@/App.css";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -380,12 +380,52 @@ function Dashboard({ role: fallback }) {
   const role = authRole || fallback || "consumer";
   const isFarmer = role === "farmer", isAdmin = role === "admin";
   const heroName = user?.name?.split(" ")[0] || (isAdmin?"FarmDirect team":isFarmer?"Suresh":"Aarav");
+  const isConsumer = !isFarmer && !isAdmin;
+  const [aiPicks, setAiPicks] = useState(null);
+  const [picksBusy, setPicksBusy] = useState(false);
+  const [picksErr, setPicksErr] = useState("");
+
+  const fetchPicks = async () => {
+    setPicksBusy(true); setPicksErr("");
+    try {
+      const { data } = await axios.post(`${API}/ai/recommendations`, {
+        interests: ["Vegetables", "Fruits"],
+        location: user?.location || null,
+      });
+      setAiPicks(data.paragraph);
+    } catch (e) {
+      setPicksErr(formatErr(e.response?.data?.detail) || "Recommendations unavailable right now.");
+    } finally { setPicksBusy(false); }
+  };
+
+  useEffect(() => {
+    if (isConsumer && user) fetchPicks();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isConsumer, user?.id]);
+
   return (
     <Shell><main className="dashboard">
       <div className="dash-top">
         <div><div className="eyebrow">{isAdmin?"OPERATIONS OVERVIEW":isFarmer?"FARMER STUDIO":"YOUR FARM-DIRECT ACCOUNT"}</div><h1>Good morning,<br/><em>{heroName}.</em></h1></div>
         <span className="demo-pill">{user?"SIGNED IN":"DEMO"} · {role.toUpperCase()}</span>
       </div>
+      {isConsumer && user && (
+        <div className="ai-picks-card" data-testid="ai-picks-card">
+          <div className="ai-picks-head">
+            <span className="ai-picks-icon"><Sparkles size={17}/></span>
+            <div>
+              <div className="eyebrow">AI PICKS FOR YOU</div>
+              <strong>Curated by GPT-5.4 Mini</strong>
+            </div>
+            <button className="ai-chip" onClick={fetchPicks} disabled={picksBusy} data-testid="ai-picks-refresh">
+              {picksBusy ? "Refreshing…" : "Refresh"}
+            </button>
+          </div>
+          {picksBusy && !aiPicks ? <p className="ai-picks-text muted">Reading the season…</p>
+          : picksErr ? <p className="ai-picks-text muted" data-testid="ai-picks-error">{picksErr}</p>
+          : <p className="ai-picks-text" data-testid="ai-picks-text">{aiPicks || "Curating your picks…"}</p>}
+        </div>
+      )}
       <div className="metric-grid">
         <div><span>{isFarmer?"Total earnings":isAdmin?"Transaction value":"Money saved"}</span><strong>{isFarmer?"₹48,620":isAdmin?"₹2.84L":"₹1,240"}</strong><small>↑ 12.4% vs last month</small></div>
         <div><span>{isFarmer?"Active listings":isAdmin?"Total farmers":"Active orders"}</span><strong>{isFarmer?"12":isAdmin?"248":"03"}</strong><small>Across the pilot network</small></div>
@@ -775,23 +815,188 @@ function Order() {
 }
 
 function AddProduct() {
-  const [saved,setSaved]=useState(false);
+  const [saved, setSaved] = useState(false);
+  const [name, setName] = useState("");
+  const [category, setCategory] = useState("Vegetables");
+  const [price, setPrice] = useState("");
+  const [qty, setQty] = useState("");
+  const [loc, setLoc] = useState("");
+  const [desc, setDesc] = useState("");
+  const [describing, setDescribing] = useState(false);
+  const [describeErr, setDescribeErr] = useState("");
+  const [priceSignal, setPriceSignal] = useState(null);
+  const [pricing, setPricing] = useState(false);
+
+  const generateDescription = async () => {
+    setDescribeErr(""); setDescribing(true);
+    try {
+      const { data } = await axios.post(`${API}/ai/product-description`, {
+        crop_name: name || "Fresh vegetables",
+        category, location: loc || null, harvest_note: null,
+      });
+      setDesc(data.description || "");
+    } catch (e) {
+      setDescribeErr(formatErr(e.response?.data?.detail) || e.message);
+    } finally { setDescribing(false); }
+  };
+
+  const checkPrice = async () => {
+    if (!name.trim() || !price) return;
+    setPricing(true); setPriceSignal(null);
+    try {
+      const { data } = await axios.post(`${API}/ai/price-suggestion`, {
+        crop_name: name, proposed_price: Number(price), location: loc || null,
+      });
+      setPriceSignal(data);
+    } catch (e) {
+      setPriceSignal({ band: "fair", summary: "Couldn't reach the AI advisor. Try again.", tip: "" });
+    } finally { setPricing(false); }
+  };
+
   return (
     <Shell><main className="form-page">
       <div className="eyebrow">FARMER STUDIO · NEW LISTING</div>
       <h1>Put your harvest<br/><em>on the table.</em></h1>
       {saved ? <div className="success-inline" data-testid="listing-success"><BadgeCheck size={25}/><div><strong>Listing ready for review</strong><span>Your produce has been added to the demo marketplace.</span></div></div>
       : <div className="listing-form">
-        <label>Crop name<input placeholder="e.g. Fresh Okra" data-testid="crop-name-input"/></label>
-        <label>Category<select data-testid="crop-category"><option>Vegetables</option><option>Fruits</option><option>Grains</option></select></label>
-        <label>Price per kg<input type="number" placeholder="₹ 0" data-testid="crop-price-input"/></label>
-        <label>Available quantity<input type="number" placeholder="0 kg" data-testid="crop-quantity-input"/></label>
-        <label className="wide">Farm location<input placeholder="City, State" data-testid="crop-location-input"/></label>
-        <label className="wide">Short description<textarea placeholder="Tell families what makes this harvest special" data-testid="crop-description-input"/></label>
-        <div className="form-suggestion"><Sparkles size={17}/><span><strong>Market intelligence</strong><small>Enter a crop and price to see a fair-price suggestion against seed mandi data.</small></span></div>
+        <label>Crop name<input value={name} onChange={e=>setName(e.target.value)} placeholder="e.g. Fresh Okra" data-testid="crop-name-input"/></label>
+        <label>Category<select value={category} onChange={e=>setCategory(e.target.value)} data-testid="crop-category"><option>Vegetables</option><option>Fruits</option><option>Grains</option></select></label>
+        <label>Price per kg<input type="number" value={price} onChange={e=>setPrice(e.target.value)} placeholder="₹ 0" data-testid="crop-price-input"/></label>
+        <label>Available quantity<input type="number" value={qty} onChange={e=>setQty(e.target.value)} placeholder="0 kg" data-testid="crop-quantity-input"/></label>
+        <label className="wide">Farm location<input value={loc} onChange={e=>setLoc(e.target.value)} placeholder="City, State" data-testid="crop-location-input"/></label>
+        <label className="wide">
+          <span className="label-row">Short description
+            <button type="button" className="ai-chip" onClick={generateDescription} disabled={describing || !name.trim()} data-testid="ai-describe-button">
+              <Sparkles size={13}/> {describing ? "Writing…" : "Write with AI"}
+            </button>
+          </span>
+          <textarea value={desc} onChange={e=>setDesc(e.target.value)} placeholder="Tell families what makes this harvest special" data-testid="crop-description-input"/>
+          {describeErr && <small className="ai-error" data-testid="ai-describe-error">{describeErr}</small>}
+        </label>
+
+        <div className="ai-price-panel wide" data-testid="ai-price-panel">
+          <div className="ai-price-head">
+            <span><Sparkles size={15}/> AI market intelligence</span>
+            <button type="button" className="ai-chip" onClick={checkPrice} disabled={pricing || !name.trim() || !price} data-testid="ai-price-button">
+              {pricing ? "Checking…" : "Check fair price"}
+            </button>
+          </div>
+          {priceSignal ? (
+            <div className={"ai-price-body " + priceSignal.band} data-testid="ai-price-result">
+              <strong className={"price-band " + priceSignal.band}>{priceSignal.band === "below" ? "Below market" : priceSignal.band === "above" ? "Above market" : "Fair price"}</strong>
+              <p>{priceSignal.summary}</p>
+              {priceSignal.tip && <small>Tip: {priceSignal.tip}</small>}
+              {priceSignal.reference?.mandi && <small className="ai-ref">Mandi avg ₹{priceSignal.reference.mandi}/kg · MSP {priceSignal.reference.msp ? "₹"+priceSignal.reference.msp+"/kg" : "N/A"}</small>}
+            </div>
+          ) : (
+            <p className="ai-price-hint">Enter a crop name and your price, then let the AI advisor compare it against mandi and MSP data.</p>
+          )}
+        </div>
+
         <button className="primary-btn wide" onClick={()=>setSaved(true)} data-testid="save-listing-button">Publish listing <ArrowRight size={17}/></button>
       </div>}
     </main></Shell>
+  );
+}
+
+// ================= AI Chat Widget =================
+function FarmAssistant() {
+  const [open, setOpen] = useState(false);
+  const [messages, setMessages] = useState([
+    { role: "assistant", content: "Hi! I'm your FarmDirect assistant. Ask about seasonal produce, storage tips, or fair prices for a crop." },
+  ]);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [sessionId, setSessionId] = useState(() => localStorage.getItem("fd_chat_session") || "");
+  const scrollRef = React.useRef(null);
+
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  }, [messages, open]);
+
+  const send = async (e) => {
+    e?.preventDefault?.();
+    const text = input.trim();
+    if (!text || busy) return;
+    setInput("");
+    setMessages(m => [...m, { role: "user", content: text }, { role: "assistant", content: "" }]);
+    setBusy(true);
+    try {
+      const res = await fetch(`${API}/ai/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId || null, message: text }),
+      });
+      if (!res.ok || !res.body) throw new Error("stream failed");
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      // eslint-disable-next-line no-constant-condition
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const parts = buf.split("\n\n");
+        buf = parts.pop() || "";
+        for (const p of parts) {
+          const line = p.trim();
+          if (!line.startsWith("data:")) continue;
+          try {
+            const payload = JSON.parse(line.slice(5).trim());
+            if (payload.delta) {
+              setMessages(m => {
+                const copy = m.slice();
+                copy[copy.length - 1] = { role: "assistant", content: (copy[copy.length - 1].content || "") + payload.delta };
+                return copy;
+              });
+            } else if (payload.session_id && !sessionId) {
+              setSessionId(payload.session_id);
+              localStorage.setItem("fd_chat_session", payload.session_id);
+            } else if (payload.error) {
+              setMessages(m => {
+                const copy = m.slice();
+                copy[copy.length - 1] = { role: "assistant", content: payload.error };
+                return copy;
+              });
+            }
+          } catch {}
+        }
+      }
+    } catch (err) {
+      setMessages(m => {
+        const copy = m.slice();
+        copy[copy.length - 1] = { role: "assistant", content: "Sorry — the assistant is briefly unavailable. Please try again." };
+        return copy;
+      });
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <>
+      <button className={"chat-fab" + (open ? " hidden" : "")} onClick={() => setOpen(true)} aria-label="Open FarmDirect assistant" data-testid="chat-open-button">
+        <MessageCircle size={20}/>
+        <span>Ask FarmDirect</span>
+      </button>
+      {open && (
+        <div className="chat-panel" data-testid="chat-panel">
+          <header className="chat-head">
+            <div><span className="chat-dot"/><strong>FarmDirect Assistant</strong><small>Powered by GPT-5.4 Mini</small></div>
+            <button className="chat-close" onClick={() => setOpen(false)} aria-label="Close" data-testid="chat-close-button"><X size={16}/></button>
+          </header>
+          <div className="chat-scroll" ref={scrollRef} data-testid="chat-scroll">
+            {messages.map((m, i) => (
+              <div key={i} className={"chat-msg " + m.role} data-testid={`chat-msg-${m.role}-${i}`}>
+                {m.content || <span className="chat-typing"><i/><i/><i/></span>}
+              </div>
+            ))}
+          </div>
+          <form className="chat-input" onSubmit={send}>
+            <input value={input} onChange={e=>setInput(e.target.value)} placeholder="Ask about seasonal picks, storage, prices…" disabled={busy} data-testid="chat-input"/>
+            <button className="chat-send" type="submit" disabled={busy || !input.trim()} data-testid="chat-send"><Send size={15}/></button>
+          </form>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -799,27 +1004,32 @@ function AddProduct() {
 function AppRoutes() {
   const [products, setProducts] = useState(fallbackProducts);
   const [cart, setCart] = useState([]);
+  const loc = useLocation();
   useEffect(() => { axios.get(`${API}/listings`).then(r => r.data?.length && setProducts(r.data)).catch(() => {}); }, []);
   const add = (p, qty = 1) => setCart(c => { const f = c.find(x => x.id === p.id); return f ? c.map(x => x.id === p.id ? {...x, qty: x.qty + qty} : x) : [...c, {...p, qty}]; });
   const update = (id, n) => setCart(c => c.map(x => x.id === id ? {...x, qty: Math.max(1, x.qty + n)} : x));
   const remove = (id) => setCart(c => c.filter(x => x.id !== id));
   const cartCount = cart.reduce((s, x) => s + x.qty, 0);
+  const hideChat = loc.pathname === "/login" || loc.pathname === "/reset-password";
   return (
-    <Routes>
-      <Route path="/" element={<Home products={products} add={add} cartCount={cartCount}/>}/>
-      <Route path="/marketplace" element={<Marketplace products={products} add={add} cartCount={cartCount}/>}/>
-      <Route path="/product/:id" element={<ProductDetail products={products} add={add} cartCount={cartCount}/>}/>
-      <Route path="/market-insights" element={<Insights/>}/>
-      <Route path="/impact" element={<Impact/>}/>
-      <Route path="/cart" element={<Cart cart={cart} update={update} remove={remove}/>}/>
-      <Route path="/checkout" element={<Checkout cart={cart} clear={()=>setCart([])}/>}/>
-      <Route path="/order/:id" element={<Order/>}/>
-      <Route path="/login" element={<Login/>}/>
-      <Route path="/reset-password" element={<ResetPassword/>}/>
-      <Route path="/profile" element={<ProtectedRoute><Profile/></ProtectedRoute>}/>
-      <Route path="/farmer/add-product" element={<ProtectedRoute roles={["farmer"]}><AddProduct/></ProtectedRoute>}/>
-      <Route path="/:role/dashboard" element={<ProtectedRoute><Dashboard/></ProtectedRoute>}/>
-    </Routes>
+    <>
+      <Routes>
+        <Route path="/" element={<Home products={products} add={add} cartCount={cartCount}/>}/>
+        <Route path="/marketplace" element={<Marketplace products={products} add={add} cartCount={cartCount}/>}/>
+        <Route path="/product/:id" element={<ProductDetail products={products} add={add} cartCount={cartCount}/>}/>
+        <Route path="/market-insights" element={<Insights/>}/>
+        <Route path="/impact" element={<Impact/>}/>
+        <Route path="/cart" element={<Cart cart={cart} update={update} remove={remove}/>}/>
+        <Route path="/checkout" element={<Checkout cart={cart} clear={()=>setCart([])}/>}/>
+        <Route path="/order/:id" element={<Order/>}/>
+        <Route path="/login" element={<Login/>}/>
+        <Route path="/reset-password" element={<ResetPassword/>}/>
+        <Route path="/profile" element={<ProtectedRoute><Profile/></ProtectedRoute>}/>
+        <Route path="/farmer/add-product" element={<ProtectedRoute roles={["farmer"]}><AddProduct/></ProtectedRoute>}/>
+        <Route path="/:role/dashboard" element={<ProtectedRoute><Dashboard/></ProtectedRoute>}/>
+      </Routes>
+      {!hideChat && <FarmAssistant/>}
+    </>
   );
 }
 

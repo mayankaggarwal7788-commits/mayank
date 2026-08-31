@@ -6,9 +6,12 @@ load_dotenv(ROOT_DIR / '.env')
 
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.responses import StreamingResponse
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
+from emergentintegrations.llm.chat import LlmChat, UserMessage, TextDelta, StreamDone
 import os
+import json
 import logging
 import uuid
 import secrets
@@ -287,6 +290,207 @@ async def change_password(payload: ChangePasswordRequest, user: dict = Depends(g
     return {"ok": True, "message": "Password updated."}
 
 
+
+
+# ============== AI (ChatGPT via Emergent Universal Key) ==============
+LLM_MODEL = "gpt-5.4-mini"
+LLM_PROVIDER = "openai"
+
+def _llm_key():
+    key = os.environ.get("EMERGENT_LLM_KEY")
+    if not key:
+        raise HTTPException(status_code=503, detail="AI service is not configured.")
+    return key
+
+def _new_chat(session_id: str, system_message: str) -> LlmChat:
+    return LlmChat(
+        api_key=_llm_key(),
+        session_id=session_id,
+        system_message=system_message,
+    ).with_model(LLM_PROVIDER, LLM_MODEL)
+
+
+class AiChatRequest(BaseModel):
+    session_id: Optional[str] = None
+    message: str = Field(min_length=1, max_length=2000)
+
+class AiDescribeRequest(BaseModel):
+    crop_name: str = Field(min_length=1, max_length=80)
+    category: Optional[str] = None
+    location: Optional[str] = None
+    harvest_note: Optional[str] = None
+
+class AiPriceRequest(BaseModel):
+    crop_name: str = Field(min_length=1, max_length=80)
+    proposed_price: float = Field(gt=0, le=100000)
+    location: Optional[str] = None
+
+class AiRecommendRequest(BaseModel):
+    interests: Optional[List[str]] = None  # e.g. product ids or categories the user viewed
+    location: Optional[str] = None
+
+
+FARM_SYSTEM_PROMPT = (
+    "You are FarmDirect's friendly assistant for an Indian farm-to-consumer marketplace (SIH 2026 project). "
+    "Speak warmly, keep answers concise (max 4 short sentences). Use ₹ for prices, kg for weight, and Indian city names. "
+    "Help consumers with produce questions (freshness, seasonal picks, storage tips) and farmers with pricing/market questions. "
+    "If asked something outside food/farming, gently steer back. Never invent live prices — say 'ask FarmDirect Market Insights for live figures'."
+)
+
+
+@api_router.post("/ai/chat")
+async def ai_chat(payload: AiChatRequest):
+    """Streams a chatbot reply over SSE. Persists both user & assistant turns to MongoDB.
+    Open to signed-out visitors — the widget is public on the marketplace."""
+    session_id = (payload.session_id or f"anon-{uuid.uuid4()}")[:80]
+    user_text = payload.message.strip()
+    now = datetime.now(timezone.utc).isoformat()
+
+    await db.chat_messages.insert_one({
+        "id": str(uuid.uuid4()), "session_id": session_id, "role": "user",
+        "content": user_text, "created_at": now,
+    })
+
+    chat = _new_chat(session_id, FARM_SYSTEM_PROMPT)
+
+    async def event_stream():
+        collected = []
+        try:
+            async for ev in chat.stream_message(UserMessage(text=user_text)):
+                if isinstance(ev, TextDelta):
+                    collected.append(ev.content)
+                    yield f"data: {json.dumps({'delta': ev.content})}\n\n"
+                elif isinstance(ev, StreamDone):
+                    break
+        except Exception as e:
+            logger.exception("AI chat error")
+            yield f"data: {json.dumps({'error': 'The assistant is briefly unavailable. Please try again.'})}\n\n"
+        finally:
+            full = "".join(collected).strip()
+            if full:
+                await db.chat_messages.insert_one({
+                    "id": str(uuid.uuid4()), "session_id": session_id, "role": "assistant",
+                    "content": full, "created_at": datetime.now(timezone.utc).isoformat(),
+                })
+            yield f"data: {json.dumps({'done': True, 'session_id': session_id})}\n\n"
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-cache",
+        "X-Accel-Buffering": "no",
+        "Connection": "keep-alive",
+    })
+
+
+@api_router.get("/ai/chat/history/{session_id}")
+async def ai_chat_history(session_id: str):
+    msgs = await db.chat_messages.find(
+        {"session_id": session_id}, {"_id": 0}
+    ).sort("created_at", 1).to_list(500)
+    return msgs
+
+
+@api_router.post("/ai/product-description")
+async def ai_product_description(payload: AiDescribeRequest, user: dict = Depends(get_current_user)):
+    system = (
+        "You write short, warm product descriptions for an Indian farm-to-consumer marketplace. "
+        "2 short sentences max, ~35 words. Human, honest, sensory, mention freshness or the farm origin. "
+        "No emoji. No prices. No sales-speak like 'best ever'. Return only the description text."
+    )
+    prompt = (
+        f"Crop: {payload.crop_name}\n"
+        f"Category: {payload.category or 'Fresh produce'}\n"
+        f"Origin: {payload.location or 'a small Indian farm'}\n"
+        f"Note from farmer: {payload.harvest_note or 'freshly harvested this week'}\n"
+        "Write the description."
+    )
+    chat = _new_chat(f"desc-{user['id']}-{uuid.uuid4()}", system)
+    try:
+        text = await chat.send_message(UserMessage(text=prompt))
+    except Exception:
+        logger.exception("AI describe error")
+        raise HTTPException(status_code=502, detail="Couldn't generate a description right now. Please try again.")
+    return {"description": (text or "").strip().strip('"')}
+
+
+@api_router.post("/ai/price-suggestion")
+async def ai_price_suggestion(payload: AiPriceRequest, user: dict = Depends(get_current_user)):
+    # Look up mandi/MSP context so the LLM has real numbers
+    def _find_rate(name: str):
+        key = name.lower()
+        for r in MARKET_RATES:
+            rn = r["crop_name"].lower()
+            if key.split(" ")[-1] in rn or rn.split(" ")[0] in key:
+                return r
+        return None
+    ctx = _find_rate(payload.crop_name)
+    mandi = ctx["mandi"] if ctx else None
+    msp = ctx["msp"] if ctx else None
+
+    system = (
+        "You are a market intelligence advisor for Indian farmers. "
+        "Given a farmer's proposed price and available reference prices (mandi average and government MSP), "
+        "respond ONLY with strict JSON: {\"band\": \"below\"|\"fair\"|\"above\", \"summary\": <one short sentence>, \"tip\": <one short suggestion>}. "
+        "Use 'fair' when within ±10% of mandi. Use 'below' when notably under mandi. Use 'above' when notably over. "
+        "If no mandi data, base the call on typical seasonal range and say so in the tip. No prose outside the JSON."
+    )
+    prompt = (
+        f"Crop: {payload.crop_name}\n"
+        f"Farmer's proposed price: ₹{payload.proposed_price}/kg\n"
+        f"Local mandi average: {'₹'+str(mandi)+'/kg' if mandi else 'not available'}\n"
+        f"Government MSP: {'₹'+str(msp)+'/kg' if msp else 'not applicable'}\n"
+        f"Farmer location: {payload.location or 'unknown'}\n"
+        "Return the JSON now."
+    )
+    chat = _new_chat(f"price-{user['id']}-{uuid.uuid4()}", system)
+    try:
+        raw = await chat.send_message(UserMessage(text=prompt))
+    except Exception:
+        logger.exception("AI price error")
+        raise HTTPException(status_code=502, detail="Couldn't fetch a price signal right now.")
+    text = (raw or "").strip()
+    # Best-effort JSON parse (strip code fences if present)
+    if text.startswith("```"):
+        text = text.strip("`")
+        if text.lower().startswith("json"):
+            text = text[4:].strip()
+    try:
+        parsed = json.loads(text)
+        band = parsed.get("band", "fair")
+        summary = str(parsed.get("summary", "Price looks reasonable."))[:200]
+        tip = str(parsed.get("tip", ""))[:200]
+    except Exception:
+        band, summary, tip = "fair", "Price looks reasonable given available signals.", (raw or "")[:200]
+    if band not in {"below", "fair", "above"}:
+        band = "fair"
+    return {
+        "band": band,
+        "summary": summary,
+        "tip": tip,
+        "reference": {"mandi": mandi, "msp": msp, "crop_name": payload.crop_name},
+    }
+
+
+@api_router.post("/ai/recommendations")
+async def ai_recommendations(payload: AiRecommendRequest, user: dict = Depends(get_current_user)):
+    interests = ", ".join(payload.interests or []) or "seasonal Indian vegetables and fruits"
+    system = (
+        "You write a short, warm 'picks for you' paragraph (2-3 sentences, ~45 words) for a signed-in consumer "
+        "on FarmDirect. Tone: friendly, seasonal, direct-from-farmer. Mention 1-2 categories they might enjoy this week. "
+        "No emoji. No prices. No sales-speak. Address the person by first name if provided."
+    )
+    prompt = (
+        f"Consumer first name: {user.get('name','there').split(' ')[0]}\n"
+        f"Recent interests / categories: {interests}\n"
+        f"Location: {payload.location or user.get('location') or 'India'}\n"
+        "Write the picks paragraph."
+    )
+    chat = _new_chat(f"reco-{user['id']}-{uuid.uuid4()}", system)
+    try:
+        text = await chat.send_message(UserMessage(text=prompt))
+    except Exception:
+        logger.exception("AI reco error")
+        raise HTTPException(status_code=502, detail="Couldn't build recommendations right now.")
+    return {"paragraph": (text or "").strip().strip('"')}
 
 
 @api_router.post("/status", response_model=StatusCheck)
